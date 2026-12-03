@@ -1,33 +1,63 @@
 # Enterprise Agentic Streaming Lakehouse
 
+[![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-336791?style=flat-square&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![Debezium 2.7](https://img.shields.io/badge/Debezium-2.7_CDC-4DB33D?style=flat-square)](https://debezium.io/)
+[![Redpanda](https://img.shields.io/badge/Redpanda-C++_Raft-E44032?style=flat-square)](https://redpanda.com/)
+[![Apache Flink 1.20](https://img.shields.io/badge/Apache_Flink-1.20-E6526F?style=flat-square&logo=apacheflink&logoColor=white)](https://flink.apache.org/)
+[![Apache Iceberg v2](https://img.shields.io/badge/Apache_Iceberg-v2_MoR-00A1E0?style=flat-square&logo=apache&logoColor=white)](https://iceberg.apache.org/)
+[![Apache Polaris](https://img.shields.io/badge/Apache_Polaris-REST_Catalog-D22128?style=flat-square&logo=apache&logoColor=white)](https://polaris.apache.org/)
+[![MinIO S3](https://img.shields.io/badge/MinIO-S3_Storage-C72E49?style=flat-square&logo=minio&logoColor=white)](https://min.io/)
+[![Trino 442](https://img.shields.io/badge/Trino-442_MPP-DD00A1?style=flat-square&logo=trino&logoColor=white)](https://trino.io/)
+[![FastMCP](https://img.shields.io/badge/FastMCP-Gateway-111827?style=flat-square)](https://gofastmcp.com/)
+[![sqlglot](https://img.shields.io/badge/sqlglot-AST_Firewall-0F766E?style=flat-square)](https://sqlglot.com/)
+[![LangGraph](https://img.shields.io/badge/LangGraph-Multi--Agent-1C3C3C?style=flat-square&logo=langchain&logoColor=white)](https://www.langchain.com/langgraph)
+
 A production single-tier Kappa lakehouse architecture featuring real-time PostgreSQL Change Data Capture (CDC), shift-left Apache Flink stream quality validation, Apache Iceberg v2 storage on MinIO S3, Apache Polaris REST catalog synchronization, Trino distributed SQL, and deterministic `sqlglot` AST-governed multi-agent querying.
 
 ---
 
 ## Architecture
 
-```
-PostgreSQL 16 (Logical WAL)
-       │
-       ▼
-Debezium Server 2.7 (Quarkus CDC)
-       │
-       ▼
-Redpanda C++ Broker (Topic: ecommerce.orders)
-       │
-       ▼
-Apache Flink 1.20 (Inline Quality Gate)
-       ├── Valid Stream   ──► Apache Iceberg v2 (Parquet MoR on MinIO S3)
-       └── Anomaly Divert ──► Redpanda DLQ (ecommerce.dlq.order_items)
-                                     │
-Apache Polaris REST Catalog ◄────────┴────────► Trino 442 Query Engine
-                                                      ▲
-                                                      │ (Sanitized SQL)
-                                            FastMCP Security Firewall
-                                            (sqlglot AST Parser)
-                                                      ▲
-                                                      │ (NL2SQL Intent)
-                                            LangGraph Multi-Agent UI
+```mermaid
+flowchart TD
+    subgraph P1["Plane 1 · Transactional Ingestion (CDC)"]
+        direction LR
+        PG["PostgreSQL 16<br/>Logical WAL (pgoutput)"]
+        DBZ["Debezium Server 2.7<br/>Quarkus CDC"]
+        RP["Redpanda C++ Broker<br/>7 Partitioned Topics"]
+        PG -->|"WAL Stream"| DBZ -->|"JSON Events"| RP
+    end
+
+    subgraph P2["Plane 2 · Stream Quality Gate"]
+        direction LR
+        FLINK["Apache Flink 1.20<br/>debezium-json · 5s Watermark · 60s Ckpt"]
+        DLQ["Redpanda DLQ<br/>ecommerce.dlq.order_items"]
+        FLINK -->|"Quarantine (price < 0 / NULL)"| DLQ
+    end
+
+    subgraph P3["Plane 3 · Storage & Open Catalog"]
+        direction LR
+        MINIO["MinIO S3<br/>Iceberg v2 MoR · Zstd Parquet + Pos Deletes"]
+        POLARIS["Apache Polaris REST Catalog<br/>CAS Snapshots · OAuth2 Sidecar"]
+        POLARIS <-.->|"Metadata Manifests"| MINIO
+    end
+
+    subgraph P4["Plane 4 · Semantic Query & Agentic AI"]
+        direction LR
+        TRINO["Trino 442 MPP<br/>metadata-cache-ttl = 15s"]
+        MCP["FastMCP AST Firewall<br/>sqlglot · Allow-list · LIMIT 1000"]
+        AGENT["LangGraph Multi-Agent<br/>Streamlit SSE UI"]
+        AGENT -->|"NL2SQL Intent"| MCP -->|"AST-Verified SQL"| TRINO
+    end
+
+    RP -->|"Raw CDC Stream"| FLINK
+    FLINK -->|"1. Stage Parquet & Delete Deltas"| MINIO
+    FLINK -->|"2. Atomic CAS Commit"| POLARIS
+    TRINO -.->|"REST Split Pruning"| POLARIS
+    TRINO -->|"Direct Columnar Scan"| MINIO
+
+    style DLQ stroke:#cf222e,stroke-width:2px
+    style MCP stroke:#0f766e,stroke-width:2px
 ```
 
 ### Core Highlights
@@ -105,12 +135,14 @@ streamlit run frontend/app.py
 
 ## Benchmark & Empirical Summary
 
-* **Write Amplification (WAF):** Iceberg v2 MoR achieved $1.18\times$ WAF vs. $4.82\times$ for Copy-on-Write (CoW), reducing ingestion latency by $79.1\%$ ($142\text{ms}$ vs. $680\text{ms}$).
-* **Compression & Scan Speedup:** Parquet with Zstandard achieved an $87.1\%$ storage reduction ($18.4\text{MB}$ vs. $142.8\text{MB}$ JSON) and a $20.8\times$ Trino scan speedup ($68\text{ms}$ vs. $1,420\text{ms}$).
-* **Inline Quality Interception:** Flink DLQ intercepted $100\%$ ($20/20$) of injected negative price anomalies, preventing a $-\$19,999.80$ deficit in analytical Gross Merchandise Value.
-* **Checkpoint Tuning Knee:** Sensitivity sweeps identify $\tau_{\text{ckpt}} = 60\text{s}$ as the optimal knee point, reducing S3 file generation by $83.3\%$ while keeping commit latency below $410\text{ms}$.
-* **AST Security Gate:** Deterministic parser blocked $100\%$ ($9/9$) of adversarial injection attempts (destructive DDL, nested CTE mutations, namespace escapes) under $2\text{ms}$.
-* **Cost Avoidance:** Local containerized topology avoids ₹8.49 lakh / year ($10,111 USD) relative to equivalent AWS managed infrastructure.
+| Dimension | Baseline / Alternative | Production Implementation | Measured Impact |
+| :--- | :--- | :--- | :--- |
+| **Write Amplification (WAF)** | Iceberg v2 Copy-on-Write (`4.82×` WAF, `680 ms` ingest) | Iceberg v2 Merge-on-Read with positional deletes (`1.18×` WAF, `142 ms` ingest) | **79.1% lower** ingestion latency; **4.08×** WAF reduction |
+| **Storage & Scan Performance** | Raw JSON (`142.8 MB`, `1,420 ms` Trino scan) | Zstandard Parquet (`18.4 MB`, `68 ms` Trino scan) | **87.1% smaller** storage footprint; **20.8×** scan speedup |
+| **Inline Quality Interception** | Unvalidated ingest (`100%` defect escape, `-$19,999.80` GMV error) | Flink inline SQL gate + Redpanda DLQ (`0%` defect escape) | **100% (20/20)** anomalies quarantined; **-7.04%** GMV drift prevented |
+| **Checkpoint Tuning (`τ_ckpt`)** | Aggressive `10s` interval (`8,640` files/table/day, `1,240 ms` commit) | Optimal knee at `60s` interval (`1,440` files/table/day, `< 410 ms` commit) | **83.3% fewer** S3 small files while preserving sub-minute freshness |
+| **AST Security Gate** | Unchecked LLM Text-to-SQL (`9/9` injections leaked, `+450 MB` OOM spikes) | Deterministic `sqlglot` AST firewall + `LIMIT 1000` clamping | **100% (9/9)** adversarial attacks blocked in **`< 2 ms`** |
+| **Infrastructure TCO** | Equivalent AWS stack (MSK + EMR Flink + S3 + Athena/EKS) | 13-container local Docker Compose deployment | **₹8.49 lakh / year** (`$10,111 USD`) annual cloud spend avoided |
 
 ---
 
@@ -152,11 +184,9 @@ Enterprise-streaming-Lakehouse/
 
 ## Team & Credits
 
-Developed as the course project for **Data Engineering (CSL4030)**.
+Developed as the course project for **Data Engineering (CSL4030) | IIT Jodhpur**.
 
 * **Advaith Moholkar** (B23ES1005) - *Project Lead, Redpanda Streaming & Flink Quality Gate*
 * **Debjit Ghorai** (B23ES1013) - *FastMCP Server, sqlglot AST Firewall & LangGraph Multi-Agent*
 * **Aditya Jain** (B23ES1004) - *PostgreSQL 16 Operational WAL & Debezium CDC Pipeline*
 * **Adithya Subhash** (B23ES1003) - *MinIO S3 Storage, Iceberg v2 MoR & Polaris REST Catalog*
-
-Course Instructor: **Dr. Romi Banerjee** | *Department of Computer Science and Engineering, IIT Jodhpur*
