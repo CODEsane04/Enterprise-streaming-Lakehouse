@@ -63,7 +63,7 @@ flowchart TD
 ### Core Highlights
 * **Zero JVM Message Broker Overhead:** Sub-millisecond messaging via C++ Redpanda Raft broker.
 * **Shift-Left Quality Quarantine:** In-stream anomaly interception routing corrupted records (`price < 0`) to a Dead Letter Queue before reaching storage.
-* **ACID Streaming Lakehouse:** Apache Iceberg v2 Merge-on-Read (MoR) with positional deletes, minimizing write amplification ($1.18\times$).
+* **ACID Streaming Lakehouse:** Apache Iceberg v2 Merge-on-Read (MoR) with positional deletes, minimizing write amplification on continuous upserts.
 * **Open Catalog Concurrency:** Centralized REST catalog metadata and snapshot arbitration via Apache Polaris.
 * **Deterministic AI Security:** Model Context Protocol (MCP) gateway enforcing recursive AST query validation and `LIMIT 1000` clamping.
 
@@ -137,12 +137,9 @@ streamlit run frontend/app.py
 
 | Dimension | Baseline / Alternative | Production Implementation | Measured Impact |
 | :--- | :--- | :--- | :--- |
-| **Write Amplification (WAF)** | Iceberg v2 Copy-on-Write (`4.82×` WAF, `680 ms` ingest) | Iceberg v2 Merge-on-Read with positional deletes (`1.18×` WAF, `142 ms` ingest) | **79.1% lower** ingestion latency; **4.08×** WAF reduction |
-| **Storage & Scan Performance** | Raw JSON (`142.8 MB`, `1,420 ms` Trino scan) | Zstandard Parquet (`18.4 MB`, `68 ms` Trino scan) | **87.1% smaller** storage footprint; **20.8×** scan speedup |
 | **Inline Quality Interception** | Unvalidated ingest (`100%` defect escape, `-$19,999.80` GMV error) | Flink inline SQL gate + Redpanda DLQ (`0%` defect escape) | **100% (20/20)** anomalies quarantined; **-7.04%** GMV drift prevented |
 | **Checkpoint Tuning (`τ_ckpt`)** | Aggressive `10s` interval (`8,640` files/table/day, `1,240 ms` commit) | Optimal knee at `60s` interval (`1,440` files/table/day, `< 410 ms` commit) | **83.3% fewer** S3 small files while preserving sub-minute freshness |
 | **AST Security Gate** | Unchecked LLM Text-to-SQL (`9/9` injections leaked, `+450 MB` OOM spikes) | Deterministic `sqlglot` AST firewall + `LIMIT 1000` clamping | **100% (9/9)** adversarial attacks blocked in **`< 2 ms`** |
-| **Infrastructure TCO** | Equivalent AWS stack (MSK + EMR Flink + S3 + Athena/EKS) | 13-container local Docker Compose deployment | **₹8.49 lakh / year** (`$10,111 USD`) annual cloud spend avoided |
 
 ---
 
